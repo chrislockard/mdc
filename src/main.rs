@@ -6,10 +6,21 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     let raw_bytes = args.iter().any(|a| a == "--bytes" || a == "-b");
+    let recursive = args.iter().any(|a| a == "--recursive" || a == "-r");
+
+    let max_depth: Option<usize> = args
+        .iter()
+        .position(|a| a == "--depth")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok());
+
     let dir_path = args
         .iter()
-        .find(|a| !a.starts_with('-'))
-        .map(String::as_str)
+        .enumerate()
+        .find(|(i, a)| {
+            !a.starts_with('-') && args.get(i.wrapping_sub(1)).map(String::as_str) != Some("--depth")
+        })
+        .map(|(_, a)| a.as_str())
         .unwrap_or(".");
 
     let path = Path::new(dir_path);
@@ -18,19 +29,30 @@ fn main() {
         print_file_info(path, raw_bytes);
     } else if path.is_dir() {
         println!("Scanning directory: {}", dir_path);
-        match fs::read_dir(path) {
-            Ok(entries) => {
-                for entry in entries {
-                    if let Ok(entry) = entry {
-                        print_file_info(&entry.path(), raw_bytes);
-                    }
-                }
-            }
-            Err(e) => eprintln!("Error reading directory: {}", e),
-        }
+        scan_dir(path, raw_bytes, recursive, max_depth, 0);
     } else {
         eprintln!("Error: '{}' is not a file or directory", dir_path);
         std::process::exit(1);
+    }
+}
+
+fn scan_dir(dir: &Path, raw_bytes: bool, recursive: bool, max_depth: Option<usize>, depth: usize) {
+    match fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                if let Ok(entry) = entry {
+                    let path = entry.path();
+                    print_file_info(&path, raw_bytes);
+                    if recursive && path.is_dir() {
+                        let at_limit = max_depth.map(|d| depth + 1 >= d).unwrap_or(false);
+                        if !at_limit {
+                            scan_dir(&path, raw_bytes, recursive, max_depth, depth + 1);
+                        }
+                    }
+                }
+            }
+        }
+        Err(e) => eprintln!("Error reading directory {}: {}", dir.display(), e),
     }
 }
 

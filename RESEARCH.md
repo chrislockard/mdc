@@ -28,7 +28,7 @@ parsing (see 14). The rest are open.
 
 | # | Feature | Status |
 |---|---|---|
-| 1 | Human-readable timestamps | Done: `YYYY-MM-DD HH:MM:SS UTC`; created, modified, accessed |
+| 1 | Human-readable timestamps | Done: local time `YYYY-MM-DD HH:MM:SS +HH:MM` by default (C `localtime_r` via FFI, no deps; 64-bit macOS/Linux), `-u` / `--utc` for `... UTC`; created, modified, accessed. Relative times ("3 hours ago") not done. |
 | 2 | Human-readable sizes | Done: B/KB/MB/GB/TB; `-b` / `--bytes` for exact counts |
 | 3 | Single-file mode | Done |
 | 4 | Recursive mode | Done: `-r` / `--recursive`, `--depth N` |
@@ -238,6 +238,12 @@ sandbox (absolute numbers may differ outside it).
   slower. `MAX_THREADS = 8`.
 - **Not worth it on macOS:** `DirEntry::metadata()` instead of `fs::metadata()`. On
   macOS std still does a path-based `lstat`, so nothing is saved.
+- **Local time:** macOS `localtime_r` costs ~90 ns per call and effectively runs one
+  call at a time across threads, so calling it per timestamp made local output 15–52%
+  slower than `-u`, even on worker threads. A per-thread, per-hour cache of the UTC
+  offset (local = UTC + offset; `localtime_r` only for unseen hours, and per timestamp
+  in hours where the offset changes) brought that to ~4–5%. Worst case (timestamps in
+  thousands of distinct hours) is ~14% slower than calling `localtime_r` per timestamp.
 - **Bigger win, rejected for now:** macOS `getattrlistbulk` returns metadata for many
   entries per syscall. Needs `unsafe` FFI (breaks the stdlib-only rule), a
   non-macOS fallback, and an extra `stat` per symlink to keep current output.

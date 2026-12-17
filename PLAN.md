@@ -13,6 +13,9 @@ See PROGRESS.md for what was done and measured; RESEARCH.md for the feature back
        batch across up to 8 threads (`thread::scope`, contiguous chunks), prints in
        order. ~30% faster on small trees, ~47% on a 9k-entry tree.
 4. [x] `-h` / `--help`: prints usage (std only, `HELP` const in `src/main.rs`).
+4b. [x] Local-time timestamps by default (`YYYY-MM-DD HH:MM:SS +HH:MM`), via direct
+       FFI to the C library's `tzset` / `localtime_r` (`mod local`, 64-bit macOS and
+       Linux only; UTC fallback elsewhere). `-u` / `--utc` keeps the old UTC output.
 
 ## Next (not yet requested)
 
@@ -24,6 +27,12 @@ See PROGRESS.md for what was done and measured; RESEARCH.md for the feature back
 8. [ ] (Low value, see PROGRESS) `[profile.release]` lto / codegen-units / panic=abort;
        write sizes/timestamps directly to the writer instead of allocating `String`s.
 9. [ ] Fix pre-existing clippy `manual_is_multiple_of` warnings in `is_leap`.
+10. [x] Formatting (incl. local-time conversion) moved to worker threads
+        (`render_all`). Helped small trees and `-u`; large trees still pay ~6 ms for
+        local time because macOS `localtime_r` serializes.
+11. [x] Per-hour UTC-offset cache (`thread_local!`, 4 slots / 32 bytes per thread,
+        memory only, never shared or persisted). Local time now ~4–5% slower than `-u`
+        instead of 15–52%. See PROGRESS.md for the residual risk and worst case.
 
 ## How to benchmark
 

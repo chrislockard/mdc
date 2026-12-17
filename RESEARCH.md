@@ -6,14 +6,14 @@ Analysis of the current implementation and potential enhancements.
 
 ## Current Limitations
 
+_Last reviewed 2026-12-17._
+
 | Area | Issue |
 |---|---|
-| Timestamps | `modified()` is printed as raw `SystemTime` debug output (e.g. `SystemTime { tv_sec: 1736..., tv_nsec: ... }`). `created()` is never called. |
-| Single file | Passing a single file path hits the directory-read path and errors out. |
-| Size | Always shown as raw bytes with no unit conversion. |
 | File type | Uses the extension string or "Directory"; ignores symlinks, sockets, FIFOs, block/char devices. |
-| Depth | Flat scan only — subdirectories are listed as entries but not descended into. |
+| Symlinks | Metadata follows symlinks (a link shows its target's size/times). With `-r`, symlinked directories are listed but not entered, so a link cycle can't loop. |
 | Order | Entries arrive in filesystem order (effectively random on most OSes). |
+| Argument errors | Unknown options and a missing/invalid `--depth` value are silently ignored. |
 | Filtering | No way to narrow output by type, extension, size range, etc. |
 | Permissions | Not shown at all. |
 | Hidden files | Dotfiles are shown with no opt-in/opt-out. |
@@ -22,6 +22,18 @@ Analysis of the current implementation and potential enhancements.
 ---
 
 ## Proposed Features
+
+**Status:** 1–4 are implemented (stdlib only). `-h` / `--help` exists via manual
+parsing (see 14). The rest are open.
+
+| # | Feature | Status |
+|---|---|---|
+| 1 | Human-readable timestamps | Done: `YYYY-MM-DD HH:MM:SS UTC`; created, modified, accessed |
+| 2 | Human-readable sizes | Done: B/KB/MB/GB/TB; `-b` / `--bytes` for exact counts |
+| 3 | Single-file mode | Done |
+| 4 | Recursive mode | Done: `-r` / `--recursive`, `--depth N` |
+| 5–13 | Type classification … summary line | Open |
+| 14 | CLI parsing | Partial: manual parsing with `-h` / `--help`; no library |
 
 ### 1. Human-Readable Timestamps
 
@@ -204,6 +216,34 @@ target/           dir    —         2025-01-10 15:00
 
 ---
 
+## Performance (measured 2026-12-17)
+
+Benchmarked with `hyperfine -N` on a 16-core Mac, release build, inside a nono
+sandbox (absolute numbers may differ outside it).
+
+- **Measure the binary, not `cargo run`.** `cargo run` adds ~54 ms of overhead on every
+  run; the program itself starts in ~1.2 ms (empty directory).
+- **The program waits on the file system; it barely uses the CPU.** ~0.3 ms CPU out of ~10 ms wall time for a
+  1,300-entry recursive scan. CPU-side tweaks (avoiding `String` allocations, LTO,
+  faster date math) can save at most a few percent.
+- **What worked**, cumulative, `mdc -r` on this repo (1,312 entries):
+  | Change | Time |
+  |---|---|
+  | Original (unbuffered `println!`, two stats per entry) | 19.7 ms |
+  | One `BufWriter` for stdout + one stat per entry | 9.5 ms |
+  | Parallel stat across up to 8 threads, output order preserved | 6.7 ms |
+
+  On a 9,005-entry tree the parallel step alone took 27.9 → 14.8 ms.
+- **Thread count:** 4–8 threads were fastest on every tree; 12, 16 and 32 were
+  slower. `MAX_THREADS = 8`.
+- **Not worth it on macOS:** `DirEntry::metadata()` instead of `fs::metadata()`. On
+  macOS std still does a path-based `lstat`, so nothing is saved.
+- **Bigger win, rejected for now:** macOS `getattrlistbulk` returns metadata for many
+  entries per syscall. Needs `unsafe` FFI (breaks the stdlib-only rule), a
+  non-macOS fallback, and an extra `stat` per symlink to keep current output.
+
+---
+
 ## Dependency Considerations
 
 | Feature | Crate | Alternative (stdlib only) |
@@ -219,14 +259,15 @@ Everything except JSON output can be done with zero external dependencies if bin
 
 ## Suggested Implementation Order
 
-1. Human-readable sizes (pure math, no deps, high impact)
-2. Human-readable timestamps (low deps or no deps, fixes the most glaring UX issue)
-3. Single-file mode (simple branch, obvious expected behavior)
+1. ~~Human-readable sizes~~ (done)
+2. ~~Human-readable timestamps~~ (done)
+3. ~~Single-file mode~~ (done)
 4. Columnar output + summary line (big UX improvement, no deps)
 5. Hidden file filter (`--all` flag)
-6. Sorting (`--sort`)
-7. CLI library + remaining flags
+6. Sorting (`--sort`). Note: the parallel scanner already collects entries in
+   batches, but sorting needs a whole directory at a time, not a 4,096-entry batch.
+7. CLI library + remaining flags (`--help` already done manually)
 8. Color output
 9. Permissions
-10. Recursive mode
+10. ~~Recursive mode~~ (done, with `--depth`)
 11. JSON/CSV output
